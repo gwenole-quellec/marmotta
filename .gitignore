@@ -13,3 +13,4 @@ dist/
 # Local tools
 .vscode/
 .idea/
+.ipynb_checkpoints/
