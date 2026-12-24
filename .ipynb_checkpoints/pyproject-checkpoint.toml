@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "marmotta"
+version = "0.1.0"
+description = "Resumable execution and monitoring of independent processing units"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{name = "Gwenolé Quellec"}]
+dependencies = ["tqdm"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+]
+
+[project.scripts]
+marmotta-migrate-signatures = "marmotta.migrate_signatures:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[project.urls]
+Homepage = "https://github.com/gwenole-quellec/marmotta"
+Repository = "https://github.com/gwenole-quellec/marmotta"
+Issues = "https://github.com/gwenole-quellec/marmotta/issues"
