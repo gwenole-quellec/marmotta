@@ -325,6 +325,45 @@ class TaskTests(unittest.TestCase):
         self.migrate(expected=2, script=relocated)
         self.assertEqual((self.output / "task.json").read_bytes(), before)
 
+    def test_artifact_relocation(self):
+        self.execute()
+        old = self.output
+        self.output = self.root / "moved-outputs"
+        old.rename(self.output)
+        before = (self.output / "task.json").read_bytes()
+        self.execute("--reuse", expected=2)
+        options = ("--relocate", str(old), str(self.output))
+        self.migrate(*options)
+        self.assertEqual((self.output / "task.json").read_bytes(), before)
+        self.migrate(*options, "--apply", "--reason", "Moved outputs")
+        self.execute("--reuse")
+        self.assert_counts("success", reused=3)
+        self.assertEqual(self.attempts(), [1, 1, 1])
+
+    def test_input_relocation_rejects_changed_content(self):
+        self.execute()
+        old = self.inputs
+        self.inputs = self.root / "moved-inputs"
+        old.rename(self.inputs)
+        path = self.inputs / "u1.txt"
+        metadata = path.stat()
+        path.write_text("9", encoding="utf-8")
+        os.utime(path, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
+        before = (self.output / "task.json").read_bytes()
+        self.migrate("--relocate", str(old), str(self.inputs), expected=2)
+        self.assertEqual((self.output / "task.json").read_bytes(), before)
+
+    def test_input_relocation(self):
+        self.execute()
+        old = self.inputs
+        self.inputs = self.root / "moved-inputs"
+        old.rename(self.inputs)
+        self.migrate("--relocate", str(old), str(self.inputs),
+                     "--apply", "--reason", "Moved inputs")
+        self.execute("--reuse")
+        self.assert_counts("success", reused=3)
+        self.assertEqual(self.attempts(), [1, 1, 1])
+
     def test_terminal_progress_bars(self):
         self.execute("--show-bars")
         self.assert_results()

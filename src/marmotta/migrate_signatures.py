@@ -78,10 +78,61 @@ def execution_manifest(plan):
     return manifest
 
 
-def compare_manifests(old, new):
+def relocation_rules(pairs):
+    rules = []
+    for source, destination in pairs:
+        a, b = Path(source), Path(destination)
+        require(all(p.is_absolute() and p == Path(str(p)) and '..' not in p.parts
+                    and p != Path('/') for p in (a, b)), "Invalid relocation path")
+        require(a != b and not a.is_relative_to(b) and not b.is_relative_to(a),
+                "Overlapping relocation roots")
+        require(not a.exists() and not a.is_symlink(), "Old root still exists")
+        require(b.is_dir() and b == b.resolve(), "Invalid destination root")
+        for x, y in rules:
+            require(not any(p.is_relative_to(q) or q.is_relative_to(p)
+                            for p in (a, b) for q in (Path(x), Path(y))),
+                    "Overlapping relocation rules")
+        rules.append([str(a), str(b)])
+    return rules
+
+
+def relocate_path(value, rules):
+    path = Path(value)
+    require(path.is_absolute() and '..' not in path.parts, "Invalid stored path")
+    for source, destination in rules:
+        if path.is_relative_to(source):
+            return str(Path(destination) / path.relative_to(source))
+    return value
+
+
+def relocate_manifest(manifest, rules):
+    result = copy.deepcopy(manifest)
+    result["output_root"] = relocate_path(result["output_root"], rules)
+    for entry in result["units"]:
+        entry["output_dir"] = relocate_path(entry["output_dir"], rules)
+        entry["inputs"] = [relocate_path(p, rules) for p in entry["inputs"]]
+        signature = entry["signature"]
+        for item in signature["inputs"]:
+            item["path"] = relocate_path(item["path"], rules)
+        code = signature["code"]
+        mapped = {relocate_path(p, rules): h for p, h in code.items()}
+        require(len(mapped) == len(code), "Code path collision")
+        signature["code"] = mapped
+    return result
+
+
+def relocate_record(record, rules):
+    result = copy.deepcopy(record)
+    if result is not None:
+        for item in result["output_fingerprints"].values():
+            item["path"] = relocate_path(item["path"], rules)
+    return result
+
+
+def compare_manifests(old, new, rules=()):
     """Reject every difference except hashes of existing code dependencies."""
 
-    previous = copy.deepcopy(old)
+    previous = relocate_manifest(old, rules) if rules else copy.deepcopy(old)
     reset = previous.pop("reset_before_attempt", {})
     require(isinstance(reset, dict), "Invalid overwrite generation")
 
@@ -93,6 +144,13 @@ def compare_manifests(old, new):
     normalized = copy.deepcopy(new)
     require(len(previous["units"]) == len(normalized["units"]),
             "Unit count changed")
+
+    if rules:
+        require(equal(previous, normalized), "Difference beyond authorized relocation")
+        target = copy.deepcopy(new)
+        if "reset_before_attempt" in old:
+            target["reset_before_attempt"] = reset
+        return target, {"relocation": rules} if not equal(old, target) else {}
 
     changes = {}
 
@@ -170,18 +228,19 @@ def validate_record(state, record, entry, reset):
         require(valid, f"Cannot reuse {state.unit_id}: {reason}")
 
 
-def prepare_journal(root, old, target, changes, reason):
+def prepare_journal(root, old, target, changes, reason, rules=()):
     """Validate all units before changing any state files."""
 
     records = []
     counts = {"success": 0, "failed": 0, "interrupted": 0, "pending": 0}
     reset = old.get("reset_before_attempt", {})
 
-    for entry in tqdm(old["units"], desc="Validating unit states", unit="unit"):
+    for entry, new_entry in tqdm(zip(old["units"], target["units"]),
+                                 total=len(old["units"]), desc="Validating unit states", unit="unit"):
 
-        state = unit_state(root, entry)
+        state = unit_state(root, new_entry)
         record = state.load()
-        validate_record(state, record, entry, reset)
+        validate_record(state, relocate_record(record, rules), entry, reset)
         records.append(record)
         counts["pending" if record is None else record["status"]] += 1
 
@@ -194,6 +253,7 @@ def prepare_journal(root, old, target, changes, reason):
         "counts": counts,
         "old_manifest": old,
         "new_manifest": target,
+        "relocation": list(rules),
         "old_records": records
     }
 
@@ -205,7 +265,8 @@ def validate_journal(root, journal, current, manifest):
             "Invalid pending migration journal")
     old = journal["old_manifest"]
     target = journal["new_manifest"]
-    expected, changes = compare_manifests(old, current)
+    rules = journal.get("relocation", [])
+    expected, changes = compare_manifests(old, current, rules)
     require(equal(expected, target) and equal(changes, journal["changes"]),
             "Current plan differs from the pending migration")
     require(equal(manifest, old) or equal(manifest, target),
@@ -221,15 +282,15 @@ def validate_journal(root, journal, current, manifest):
         total=len(old["units"]), desc="Checking migration", unit="unit"
     ):
 
-        state = unit_state(root, a)
+        state = unit_state(root, b)
         actual = state.load()
-        updated = copy.deepcopy(record)
+        updated = relocate_record(record, rules)
 
         if updated is not None:
             updated["signature"] = b["signature"]
 
         if equal(actual, record):
-            validate_record(state, actual, a, reset)
+            validate_record(state, relocate_record(actual, rules), a, reset)
         elif equal(actual, updated):
             validate_record(state, actual, b, reset)
         else:
@@ -261,6 +322,9 @@ def commit(root, path, journal, current, manifest):
             "version", "started_at", "reason", "changes", "counts"
         )
     }
+    if journal.get("relocation"):
+        audit["relocation"] = journal["relocation"]
+        audit["integrity_limitation"] = "Metadata-only fingerprints do not prove content identity"
     audit.update({
         "status": "committed",
         "finished_at": utc_now(),
@@ -272,6 +336,7 @@ def commit(root, path, journal, current, manifest):
 
 def migrate(args, command):
 
+    rules = relocation_rules(args.relocate)
     plan = describe(command)
     root = Path(plan["output_root"])
     require(root.is_absolute() and root == root.resolve(), "Invalid task root")
@@ -310,20 +375,25 @@ def migrate(args, command):
             print("Recovering an interrupted signature migration")
             require(not args.apply or args.reason == journal["reason"],
                     "Use the original --reason to resume the pending migration")
+            require(equal(rules, journal.get("relocation", [])),
+                    "Use the original relocation rules to resume")
             validate_journal(root, journal, current, manifest)
 
         else:
 
-            target, changes = compare_manifests(manifest, current)
-            journal = prepare_journal(root, manifest, target, changes, args.reason)
+            target, changes = compare_manifests(manifest, current, rules)
+            journal = prepare_journal(root, manifest, target, changes, args.reason, rules)
 
             if not changes:
-                print("No code signature changes; nothing to migrate.")
+                print("No signature changes; nothing to migrate.")
                 return
 
             path = directory / f"{uuid.uuid4().hex}.json"
 
-        for filename, change in journal["changes"].items():
+        if rules:
+            print("Relocation:", json.dumps(rules))
+            print("Warning: metadata-only fingerprints do not prove content identity.")
+        for filename, change in (() if rules else journal["changes"].items()):
 
             print(f"\n{filename}")
             print(f"  OLD: {change['old']}")
@@ -332,7 +402,7 @@ def migrate(args, command):
         print("\nValidated units:", json.dumps(journal["counts"]))
 
         if not args.apply:
-            print("Dry run: no manifests or unit states modified. Use --apply after reviewing the code changes.")
+            print("Dry run: no manifests or unit states modified. Use --apply after reviewing the changes.")
             return
 
         # Recheck the current plan and fingerprints before starting the commit.
@@ -346,8 +416,10 @@ def migrate(args, command):
 def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--relocate", nargs=2, action="append", default=[],
+                        metavar=("OLD", "NEW"), help="Authorize a completed directory relocation")
     parser.add_argument("--apply", action="store_true", help="Commit the reviewed signature change")
-    parser.add_argument("--reason", help="Explain why the code change preserves scientific results")
+    parser.add_argument("--reason", help="Explain why the migration preserves scientific results")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- python -m package.script [arguments]")
     args = parser.parse_args()
 
