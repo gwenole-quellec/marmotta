@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -10,22 +10,8 @@ readme = "README.md"
 requires-python = ">=3.10"
 authors = [{name = "Gwenolé Quellec"}]
 dependencies = ["tqdm"]
-classifiers = [
-    "Programming Language :: Python :: 3",
-    "Operating System :: POSIX :: Linux",
-]
-
-[project.scripts]
-marmotta-migrate-signatures = "marmotta.migrate_signatures:main"
-
-[tool.setuptools.packages.find]
-where = ["src"]
-
-[project.urls]
-Homepage = "https://github.com/gwenole-quellec/marmotta"
-Repository = "https://github.com/gwenole-quellec/marmotta"
-Issues = "https://github.com/gwenole-quellec/marmotta/issues"
-
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 keywords = ["workflow", "checkpointing", "parallel-processing", "reproducibility"]
 
 classifiers = [
@@ -37,3 +23,14 @@ classifiers = [
     "Topic :: Scientific/Engineering",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
+
+[project.scripts]
+marmotta-migrate-signatures = "marmotta.migrate_signatures:main"
+
+[project.urls]
+Homepage = "https://github.com/gwenole-quellec/marmotta"
+Repository = "https://github.com/gwenole-quellec/marmotta"
+Issues = "https://github.com/gwenole-quellec/marmotta/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
