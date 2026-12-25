@@ -44,3 +44,7 @@ python -m unittest discover -s tests -v
 ```
 
 The tests use temporary directories, synthetic text data and local child processes on Linux. They require no scientific dependencies or external data.
+
+## Acknowledgments
+
+MARMOTTA was developed as part of the TEDIA project, supported by the French National Research Agency (ANR) under grant [ANR-24-CE45-1133](https://doi.org/10.67599/ANR-24-CE45-1133).

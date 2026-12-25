@@ -25,3 +25,15 @@ where = ["src"]
 Homepage = "https://github.com/gwenole-quellec/marmotta"
 Repository = "https://github.com/gwenole-quellec/marmotta"
 Issues = "https://github.com/gwenole-quellec/marmotta/issues"
+
+keywords = ["workflow", "checkpointing", "parallel-processing", "reproducibility"]
+
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
